@@ -12,6 +12,7 @@ module NostrZap
     # - Have a valid Schnorr signature (when verification is enabled)
     # - Have a 'p' tag with the recipient's pubkey
     # - Have a 'relays' tag with at least one relay URL
+    # - Use a string value for any 'amount' tag
     #
     # @example
     #   validator = NostrZap::Zap::RequestValidator.new(json_string)
@@ -126,7 +127,7 @@ module NostrZap
         tags = @parsed_event['tags']
         return fail_with("Invalid 'tags': expected an array of arrays") unless tags.is_a?(Array) && tags.all?(Array)
 
-        p_tag_valid? && relays_tag_valid?
+        p_tag_valid? && relays_tag_valid? && amount_tags_valid?
       end
 
       def p_tag_valid?
@@ -145,6 +146,12 @@ module NostrZap
         return fail_with("Missing required 'relays' tag with at least one relay URL") if urls.nil? || urls.empty?
 
         true
+      end
+
+      def amount_tags_valid?
+        return true if @parsed_event['tags'].all? { |tag| tag[0] != 'amount' || tag[1].is_a?(String) }
+
+        fail_with("Invalid 'amount' tag: expected a string value")
       end
 
       def event_id_valid?

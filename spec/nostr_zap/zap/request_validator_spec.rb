@@ -206,6 +206,38 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    context 'without an amount tag' do
+      let(:zap_request_json) do
+        tags = valid_event['tags'].reject { |tag| tag[0] == 'amount' }
+        recompute_id(valid_event.merge('tags' => tags)).to_json
+      end
+
+      it 'accepts the request and returns no amount' do
+        expect(validator.valid?).to be(true)
+        expect(validator.amount_msats).to be_nil
+      end
+    end
+
+    {
+      'with an object-valued amount tag' => [['amount', {}]],
+      'with a numeric amount tag' => [['amount', 21_000]],
+      'with a null amount tag value' => [['amount', nil]],
+      'with an amount tag missing its value' => [['amount']],
+      'with an invalid amount tag after a valid one' => [%w[amount 21000], ['amount', {}]]
+    }.each do |description, amount_tags|
+      context description do
+        let(:zap_request_json) do
+          tags = valid_event['tags'].reject { |tag| tag[0] == 'amount' } + amount_tags
+          recompute_id(valid_event.merge('tags' => tags)).to_json
+        end
+
+        it 'rejects the request with an amount tag error' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(["Invalid 'amount' tag: expected a string value"])
+        end
+      end
+    end
+
     context 'with invalid event ID' do
       let(:zap_request_json) { valid_event.merge('id' => 'a' * 64).to_json }
 
