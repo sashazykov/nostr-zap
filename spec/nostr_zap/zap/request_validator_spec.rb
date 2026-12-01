@@ -57,6 +57,43 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    context 'with a non-string request' do
+      let(:zap_request_json) { [valid_event] }
+
+      it 'rejects the request with a type error message' do
+        expect(validator.valid?).to be(false)
+        expect(validator.errors).to eq(['Expected a JSON string, got Array'])
+      end
+    end
+
+    {
+      'a string' => 'x',
+      'an integer' => 1,
+      'an object' => {},
+      'null' => nil
+    }.each do |description, tags|
+      context "when tags is #{description}" do
+        let(:zap_request_json) { recompute_id(valid_event.merge('tags' => tags)).to_json }
+
+        it 'rejects the request with a tag format error' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(["Invalid 'tags': expected an array of arrays"])
+        end
+      end
+    end
+
+    context 'with a non-array tag alongside valid tags' do
+      let(:zap_request_json) do
+        event = valid_event.merge('tags' => valid_event['tags'] + [nil])
+        recompute_id(event).to_json
+      end
+
+      it 'rejects the request with a tag format error' do
+        expect(validator.valid?).to be(false)
+        expect(validator.errors).to eq(["Invalid 'tags': expected an array of arrays"])
+      end
+    end
+
     context 'with missing required fields' do
       let(:zap_request_json) { { 'id' => 'abc' }.to_json }
 

@@ -84,7 +84,10 @@ module NostrZap
       end
 
       def parse_json
-        @parsed_event = JSON.parse(@zap_request_json)
+        input = @zap_request_json
+        return fail_with("Expected a JSON string, got #{input.class}") unless input.is_a?(String)
+
+        @parsed_event = JSON.parse(input)
         unless @parsed_event.is_a?(Hash)
           @parsed_event = nil
           return fail_with('Invalid event format')
@@ -120,6 +123,9 @@ module NostrZap
       end
 
       def tags_valid?
+        tags = @parsed_event['tags']
+        return fail_with("Invalid 'tags': expected an array of arrays") unless tags.is_a?(Array) && tags.all?(Array)
+
         p_tag_valid? && relays_tag_valid?
       end
 
