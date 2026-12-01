@@ -88,14 +88,26 @@ module NostrZap
         input = @zap_request_json
         return fail_with("Expected a JSON string, got #{input.class}") unless input.is_a?(String)
 
-        @parsed_event = JSON.parse(input)
-        unless @parsed_event.is_a?(Hash)
-          @parsed_event = nil
-          return fail_with('Invalid event format')
-        end
-        true
+        event = JSON.parse(input)
+        return fail_with('Invalid event format') unless event.is_a?(Hash)
+        return fail_with('Invalid JSON: invalid UTF-8') unless json_encoding_valid?(event)
+
+        @parsed_event = event
       rescue JSON::ParserError => e
         fail_with("Invalid JSON: #{e.message}")
+      end
+
+      def json_encoding_valid?(value)
+        case value
+        when Hash
+          value.all? { |key, item| key.valid_encoding? && json_encoding_valid?(item) }
+        when Array
+          value.all? { |item| json_encoding_valid?(item) }
+        when String
+          value.valid_encoding?
+        else
+          true
+        end
       end
 
       def structure_valid?

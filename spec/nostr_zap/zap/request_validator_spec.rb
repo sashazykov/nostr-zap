@@ -57,6 +57,37 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    invalid_byte = "\xFF".b
+    {
+      'an invalid UTF-8 byte in content' => [{ 'content' => 'marker' }, invalid_byte],
+      'an invalid UTF-8 byte in a 64-character pubkey' => [{ 'pubkey' => "#{'a' * 63}marker" }, invalid_byte],
+      'an unpaired Unicode surrogate in content' => [{ 'content' => 'marker' }, '\uDC00'],
+      'an invalid UTF-8 byte in a tag' => [
+        { 'tags' => [['p', 'b' * 64], ['relays', 'wss://relay.example.com/marker']] }, invalid_byte
+      ]
+    }.each do |description, (fields, replacement)|
+      context "with #{description}" do
+        let(:zap_request_json) { valid_event.merge(fields).to_json.b.sub('marker') { replacement } }
+
+        it 'rejects the request as invalid JSON' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors.first).to start_with('Invalid JSON:')
+        end
+      end
+    end
+
+    context 'with Unicode content encoded as UTF-16LE' do
+      let(:zap_request_json) do
+        event = valid_event.merge('content' => "Zap \u{26A1}")
+        recompute_id(event).to_json.encode(Encoding::UTF_16LE)
+      end
+
+      it 'accepts the request and decodes its content' do
+        expect(validator.valid?).to be(true)
+        expect(validator.parsed_event['content']).to eq("Zap \u{26A1}")
+      end
+    end
+
     context 'with a non-string request' do
       let(:zap_request_json) { [valid_event] }
 
