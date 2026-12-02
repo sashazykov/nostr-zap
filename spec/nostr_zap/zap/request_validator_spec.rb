@@ -60,6 +60,7 @@ RSpec.describe NostrZap::Zap::RequestValidator do
     invalid_byte = "\xFF".b
     {
       'an invalid UTF-8 byte in content' => [{ 'content' => 'marker' }, invalid_byte],
+      'an invalid UTF-8 byte in an object key' => [{ 'marker' => true }, invalid_byte],
       'an invalid UTF-8 byte in a 64-character pubkey' => [{ 'pubkey' => "#{'a' * 63}marker" }, invalid_byte],
       'an unpaired Unicode surrogate in content' => [{ 'content' => 'marker' }, '\uDC00'],
       'an invalid UTF-8 byte in a tag' => [
