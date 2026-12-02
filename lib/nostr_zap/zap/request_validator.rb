@@ -8,10 +8,12 @@ module NostrZap
     #
     # A valid zap request must:
     # - Be a valid JSON string representing a NOSTR event
+    # - Have an integer Unix timestamp in 'created_at'
     # - Have kind = 9734
     # - Have a valid Schnorr signature (when verification is enabled)
     # - Have a 'p' tag with the recipient's pubkey
     # - Have a 'relays' tag with at least one relay URL
+    # - Express any 'amount' in millisatoshis as a string of decimal digits
     #
     # @example
     #   validator = NostrZap::Zap::RequestValidator.new(json_string)
@@ -24,6 +26,7 @@ module NostrZap
     #
     class RequestValidator
       ZAP_REQUEST_KIND = 9734
+      AMOUNT_FORMAT = /\A[0-9]+\z/
 
       attr_reader :errors, :parsed_event
 
@@ -61,7 +64,8 @@ module NostrZap
 
       # @return [Integer, nil] amount in millisatoshis
       def amount_msats
-        find_tag_value('amount')&.to_i
+        value = find_tag_value('amount')
+        value.to_i if value.is_a?(String) && value.match?(AMOUNT_FORMAT)
       end
 
       # @return [String, nil] event ID being zapped
@@ -84,14 +88,24 @@ module NostrZap
       end
 
       def parse_json
-        @parsed_event = JSON.parse(@zap_request_json)
-        unless @parsed_event.is_a?(Hash)
-          @parsed_event = nil
-          return fail_with('Invalid event format')
-        end
-        true
-      rescue JSON::ParserError => e
+        input = @zap_request_json
+        return fail_with("Expected a JSON string, got #{input.class}") unless input.is_a?(String)
+
+        input = input.dup.force_encoding(Encoding::UTF_8) if input.encoding == Encoding::BINARY
+        return fail_with("Invalid JSON: invalid #{input.encoding.name}") unless input.valid_encoding?
+
+        event = JSON.parse(input, allow_duplicate_key: false, on_load: method(:validate_json_encoding).to_proc)
+        return fail_with('Invalid event format') unless event.is_a?(Hash)
+
+        @parsed_event = event
+      rescue JSON::ParserError, EncodingError => e
         fail_with("Invalid JSON: #{e.message}")
+      end
+
+      def validate_json_encoding(value)
+        raise JSON::ParserError, 'invalid UTF-8' if value.is_a?(String) && !value.valid_encoding?
+
+        value
       end
 
       def structure_valid?
@@ -102,6 +116,10 @@ module NostrZap
       end
 
       def fields_format_valid?
+        unless @parsed_event['created_at'].is_a?(Integer)
+          return fail_with("Invalid 'created_at': expected an integer timestamp")
+        end
+
         { 'id' => 64, 'pubkey' => 64, 'sig' => 128 }.all? do |field, length|
           value = @parsed_event[field]
           if value.is_a?(String) && value.length == length && value.match?(/\A[0-9a-f]+\z/i)
@@ -120,7 +138,10 @@ module NostrZap
       end
 
       def tags_valid?
-        p_tag_valid? && relays_tag_valid?
+        tags = @parsed_event['tags']
+        return fail_with("Invalid 'tags': expected an array of arrays") unless tags.is_a?(Array) && tags.all?(Array)
+
+        p_tag_valid? && relays_tag_valid? && amount_tags_valid?
       end
 
       def p_tag_valid?
@@ -138,6 +159,16 @@ module NostrZap
         urls = relays_tag&.slice(1..)&.compact
         return fail_with("Missing required 'relays' tag with at least one relay URL") if urls.nil? || urls.empty?
 
+        true
+      end
+
+      def amount_tags_valid?
+        @parsed_event['tags'].each do |name, value|
+          next unless name == 'amount'
+
+          return fail_with("Invalid 'amount' tag: expected a string value") unless value.is_a?(String)
+          return fail_with("Invalid 'amount' tag: expected decimal digits") unless value.match?(AMOUNT_FORMAT)
+        end
         true
       end
 

@@ -57,11 +57,134 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    invalid_byte = "\xFF".b
+    {
+      'an invalid UTF-8 byte in content' => [{ 'content' => 'marker' }, invalid_byte],
+      'an invalid UTF-8 byte in an object key' => [{ 'marker' => true }, invalid_byte],
+      'an invalid UTF-8 byte in a 64-character pubkey' => [{ 'pubkey' => "#{'a' * 63}marker" }, invalid_byte],
+      'an unpaired Unicode surrogate in content' => [{ 'content' => 'marker' }, '\uDC00'],
+      'an invalid UTF-8 byte in a tag' => [
+        { 'tags' => [['p', 'b' * 64], ['relays', 'wss://relay.example.com/marker']] }, invalid_byte
+      ]
+    }.each do |description, (fields, replacement)|
+      context "with #{description}" do
+        let(:zap_request_json) { valid_event.merge(fields).to_json.b.sub('marker') { replacement } }
+
+        it 'rejects the request as invalid JSON' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors.first).to start_with('Invalid JSON:')
+        end
+      end
+    end
+
+    {
+      'valid text' => 'original',
+      'invalid UTF-8 bytes' => invalid_byte,
+      'an unpaired Unicode surrogate' => '\uDC00'
+    }.each do |description, replacement|
+      context "with #{description} in an overwritten content value" do
+        let(:zap_request_json) do
+          valid_event.to_json.b.sub('"content":""') { %("content":"#{replacement}","content":"") }
+        end
+
+        it 'rejects the request as invalid JSON' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors.first).to start_with('Invalid JSON:')
+        end
+      end
+    end
+
+    [Encoding::UTF_8, Encoding::BINARY].each do |encoding|
+      context "with an invalid byte in a comment in #{encoding} input" do
+        let(:zap_request_json) { ("/*\xFF*/".b + valid_event.to_json).force_encoding(encoding).freeze }
+
+        it 'rejects the request as invalid UTF-8' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(['Invalid JSON: invalid UTF-8'])
+          expect(validator.parsed_event).to be_nil
+        end
+      end
+    end
+
+    context 'with UTF-8 content in a binary string' do
+      let(:zap_request_json) { recompute_id(valid_event.merge('content' => "Zap \u{26A1}")).to_json.b.freeze }
+
+      it 'accepts the request and decodes its content' do
+        expect(validator.valid?).to be(true)
+        expect(validator.parsed_event['content']).to eq("Zap \u{26A1}")
+      end
+    end
+
+    context 'with Unicode content encoded as UTF-16LE' do
+      let(:zap_request_json) do
+        event = valid_event.merge('content' => "Zap \u{26A1}")
+        recompute_id(event).to_json.encode(Encoding::UTF_16LE)
+      end
+
+      it 'accepts the request and decodes its content' do
+        expect(validator.valid?).to be(true)
+        expect(validator.parsed_event['content']).to eq("Zap \u{26A1}")
+      end
+    end
+
+    context 'with a non-string request' do
+      let(:zap_request_json) { [valid_event] }
+
+      it 'rejects the request with a type error message' do
+        expect(validator.valid?).to be(false)
+        expect(validator.errors).to eq(['Expected a JSON string, got Array'])
+      end
+    end
+
+    {
+      'a string' => 'x',
+      'an integer' => 1,
+      'an object' => {},
+      'null' => nil
+    }.each do |description, tags|
+      context "when tags is #{description}" do
+        let(:zap_request_json) { recompute_id(valid_event.merge('tags' => tags)).to_json }
+
+        it 'rejects the request with a tag format error' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(["Invalid 'tags': expected an array of arrays"])
+        end
+      end
+    end
+
+    context 'with a non-array tag alongside valid tags' do
+      let(:zap_request_json) do
+        event = valid_event.merge('tags' => valid_event['tags'] + [nil])
+        recompute_id(event).to_json
+      end
+
+      it 'rejects the request with a tag format error' do
+        expect(validator.valid?).to be(false)
+        expect(validator.errors).to eq(["Invalid 'tags': expected an array of arrays"])
+      end
+    end
+
     context 'with missing required fields' do
       let(:zap_request_json) { { 'id' => 'abc' }.to_json }
 
       it 'returns false' do
         expect(validator.valid?).to be(false)
+      end
+    end
+
+    {
+      'a numeric string' => '1609459200',
+      'a fractional number' => 1_609_459_200.5,
+      'null' => nil,
+      'an overflowing exponent' => JSON::Fragment.new('1e400')
+    }.each do |description, created_at|
+      context "when created_at is #{description}" do
+        let(:zap_request_json) { valid_event.merge('created_at' => created_at).to_json }
+
+        it 'rejects the request with a timestamp error' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(["Invalid 'created_at': expected an integer timestamp"])
+        end
       end
     end
 
@@ -166,6 +289,68 @@ RSpec.describe NostrZap::Zap::RequestValidator do
 
       it 'accepts without validating URL format' do
         expect(validator.valid?).to be(true)
+      end
+    end
+
+    context 'without an amount tag' do
+      let(:zap_request_json) do
+        tags = valid_event['tags'].reject { |tag| tag[0] == 'amount' }
+        recompute_id(valid_event.merge('tags' => tags)).to_json
+      end
+
+      it 'accepts the request and returns no amount' do
+        expect(validator.valid?).to be(true)
+        expect(validator.amount_msats).to be_nil
+      end
+    end
+
+    {
+      'with an object-valued amount tag' => [['amount', {}]],
+      'with a numeric amount tag' => [['amount', 21_000]],
+      'with a null amount tag value' => [['amount', nil]],
+      'with an amount tag missing its value' => [['amount']],
+      'with an invalid amount tag after a valid one' => [%w[amount 21000], ['amount', {}]]
+    }.each do |description, amount_tags|
+      context description do
+        let(:zap_request_json) do
+          tags = valid_event['tags'].reject { |tag| tag[0] == 'amount' } + amount_tags
+          recompute_id(valid_event.merge('tags' => tags)).to_json
+        end
+
+        it 'rejects the request with an amount tag error' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(["Invalid 'amount' tag: expected a string value"])
+        end
+      end
+    end
+
+    describe 'string amount values' do
+      let(:zap_request_json) do
+        tags = valid_event['tags'].reject { |tag| tag[0] == 'amount' } + [['amount', amount]]
+        recompute_id(valid_event.merge('tags' => tags)).to_json
+      end
+
+      ['', '12msat', '-1', '+1', '1.5', ' 12', "12\n", '1_000'].each do |value|
+        context "with #{value.inspect}" do
+          let(:amount) { value }
+
+          it 'rejects the request and returns no amount' do
+            expect(validator.valid?).to be(false)
+            expect(validator.errors).to eq(["Invalid 'amount' tag: expected decimal digits"])
+            expect(validator.amount_msats).to be_nil
+          end
+        end
+      end
+
+      { '0' => 0, '00012' => 12 }.each do |value, msats|
+        context "with #{value.inspect}" do
+          let(:amount) { value }
+
+          it 'accepts the request and reads the amount in base ten' do
+            expect(validator.valid?).to be(true)
+            expect(validator.amount_msats).to eq(msats)
+          end
+        end
       end
     end
 
