@@ -90,6 +90,9 @@ module NostrZap
         input = @zap_request_json
         return fail_with("Expected a JSON string, got #{input.class}") unless input.is_a?(String)
 
+        input = input.dup.force_encoding(Encoding::UTF_8) if input.encoding == Encoding::BINARY
+        return fail_with("Invalid JSON: invalid #{input.encoding.name}") unless input.valid_encoding?
+
         event = JSON.parse(input, allow_duplicate_key: false, on_load: method(:validate_json_encoding).to_proc)
         return fail_with('Invalid event format') unless event.is_a?(Hash)
 

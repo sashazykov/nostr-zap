@@ -94,6 +94,27 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    [Encoding::UTF_8, Encoding::BINARY].each do |encoding|
+      context "with an invalid byte in a comment in #{encoding} input" do
+        let(:zap_request_json) { ("/*\xFF*/".b + valid_event.to_json).force_encoding(encoding).freeze }
+
+        it 'rejects the request as invalid UTF-8' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(['Invalid JSON: invalid UTF-8'])
+          expect(validator.parsed_event).to be_nil
+        end
+      end
+    end
+
+    context 'with UTF-8 content in a binary string' do
+      let(:zap_request_json) { recompute_id(valid_event.merge('content' => "Zap \u{26A1}")).to_json.b.freeze }
+
+      it 'accepts the request and decodes its content' do
+        expect(validator.valid?).to be(true)
+        expect(validator.parsed_event['content']).to eq("Zap \u{26A1}")
+      end
+    end
+
     context 'with Unicode content encoded as UTF-16LE' do
       let(:zap_request_json) do
         event = valid_event.merge('content' => "Zap \u{26A1}")
