@@ -12,7 +12,7 @@ module NostrZap
     # - Have a valid Schnorr signature (when verification is enabled)
     # - Have a 'p' tag with the recipient's pubkey
     # - Have a 'relays' tag with at least one relay URL
-    # - Use a string value for any 'amount' tag
+    # - Express any 'amount' in millisatoshis as a string of decimal digits
     #
     # @example
     #   validator = NostrZap::Zap::RequestValidator.new(json_string)
@@ -25,6 +25,7 @@ module NostrZap
     #
     class RequestValidator
       ZAP_REQUEST_KIND = 9734
+      AMOUNT_FORMAT = /\A[0-9]+\z/
 
       attr_reader :errors, :parsed_event
 
@@ -62,7 +63,8 @@ module NostrZap
 
       # @return [Integer, nil] amount in millisatoshis
       def amount_msats
-        find_tag_value('amount')&.to_i
+        value = find_tag_value('amount')
+        value.to_i if value.is_a?(String) && value.match?(AMOUNT_FORMAT)
       end
 
       # @return [String, nil] event ID being zapped
@@ -153,9 +155,13 @@ module NostrZap
       end
 
       def amount_tags_valid?
-        return true if @parsed_event['tags'].all? { |tag| tag[0] != 'amount' || tag[1].is_a?(String) }
+        @parsed_event['tags'].each do |name, value|
+          next unless name == 'amount'
 
-        fail_with("Invalid 'amount' tag: expected a string value")
+          return fail_with("Invalid 'amount' tag: expected a string value") unless value.is_a?(String)
+          return fail_with("Invalid 'amount' tag: expected decimal digits") unless value.match?(AMOUNT_FORMAT)
+        end
+        true
       end
 
       def event_id_valid?

@@ -287,6 +287,36 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    describe 'string amount values' do
+      let(:zap_request_json) do
+        tags = valid_event['tags'].reject { |tag| tag[0] == 'amount' } + [['amount', amount]]
+        recompute_id(valid_event.merge('tags' => tags)).to_json
+      end
+
+      ['', '12msat', '-1', '+1', '1.5', ' 12', "12\n", '1_000'].each do |value|
+        context "with #{value.inspect}" do
+          let(:amount) { value }
+
+          it 'rejects the request and returns no amount' do
+            expect(validator.valid?).to be(false)
+            expect(validator.errors).to eq(["Invalid 'amount' tag: expected decimal digits"])
+            expect(validator.amount_msats).to be_nil
+          end
+        end
+      end
+
+      { '0' => 0, '00012' => 12 }.each do |value, msats|
+        context "with #{value.inspect}" do
+          let(:amount) { value }
+
+          it 'accepts the request and reads the amount in base ten' do
+            expect(validator.valid?).to be(true)
+            expect(validator.amount_msats).to eq(msats)
+          end
+        end
+      end
+    end
+
     context 'with invalid event ID' do
       let(:zap_request_json) { valid_event.merge('id' => 'a' * 64).to_json }
 
