@@ -8,6 +8,7 @@ module NostrZap
     #
     # A valid zap request must:
     # - Be a valid JSON string representing a NOSTR event
+    # - Have an integer Unix timestamp in 'created_at'
     # - Have kind = 9734
     # - Have a valid Schnorr signature (when verification is enabled)
     # - Have a 'p' tag with the recipient's pubkey
@@ -115,6 +116,10 @@ module NostrZap
       end
 
       def fields_format_valid?
+        unless @parsed_event['created_at'].is_a?(Integer)
+          return fail_with("Invalid 'created_at': expected an integer timestamp")
+        end
+
         { 'id' => 64, 'pubkey' => 64, 'sig' => 128 }.all? do |field, length|
           value = @parsed_event[field]
           if value.is_a?(String) && value.length == length && value.match?(/\A[0-9a-f]+\z/i)

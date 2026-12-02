@@ -172,6 +172,22 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    {
+      'a numeric string' => '1609459200',
+      'a fractional number' => 1_609_459_200.5,
+      'null' => nil,
+      'an overflowing exponent' => JSON::Fragment.new('1e400')
+    }.each do |description, created_at|
+      context "when created_at is #{description}" do
+        let(:zap_request_json) { valid_event.merge('created_at' => created_at).to_json }
+
+        it 'rejects the request with a timestamp error' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors).to eq(["Invalid 'created_at': expected an integer timestamp"])
+        end
+      end
+    end
+
     context 'with wrong kind' do
       let(:zap_request_json) { valid_event.merge('kind' => 1).to_json }
 
