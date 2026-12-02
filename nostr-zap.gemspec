@@ -26,5 +26,6 @@ Gem::Specification.new do |spec|
   spec.require_paths = ['lib']
 
   spec.add_dependency 'bip-schnorr', '~> 0.7'
+  spec.add_dependency 'json', '>= 2.19.2'
   spec.add_dependency 'websocket', '~> 1.0'
 end

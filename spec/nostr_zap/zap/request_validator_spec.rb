@@ -76,6 +76,23 @@ RSpec.describe NostrZap::Zap::RequestValidator do
       end
     end
 
+    {
+      'valid text' => 'original',
+      'invalid UTF-8 bytes' => invalid_byte,
+      'an unpaired Unicode surrogate' => '\uDC00'
+    }.each do |description, replacement|
+      context "with #{description} in an overwritten content value" do
+        let(:zap_request_json) do
+          valid_event.to_json.b.sub('"content":""') { %("content":"#{replacement}","content":"") }
+        end
+
+        it 'rejects the request as invalid JSON' do
+          expect(validator.valid?).to be(false)
+          expect(validator.errors.first).to start_with('Invalid JSON:')
+        end
+      end
+    end
+
     context 'with Unicode content encoded as UTF-16LE' do
       let(:zap_request_json) do
         event = valid_event.merge('content' => "Zap \u{26A1}")
